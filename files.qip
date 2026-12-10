@@ -22,7 +22,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/adc0804/adc0804.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/tms5220/tms5220.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/tms5220/tms5220_rsws.sv
 set_global_assignment -name SEARCH_PATH rtl/rodimus/tms5220
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/gen_video.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/pp_video_timing.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/pp_tile_decode.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/pp_tile_layer.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/pp_palette_alpha.sv
@@ -39,6 +39,6 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/pp_voice52_snd
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/pp_bootleg_snd.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/PolePosition_subcpu.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/PolePosition_CPU.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/poleposition.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/boards/polepos/polepos_board.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/polepos_dispatcher.sv
 set_global_assignment -name SYSTEMVERILOG_FILE "Arcade-PolePosition.sv"

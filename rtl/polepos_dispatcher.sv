@@ -567,9 +567,9 @@ chip_pool_pkg::namco_53xx_i_t pp_namco_53xx_0_i;
 chip_pool_pkg::namco_54xx_i_t pp_namco_54xx_0_i;
 chip_pool_pkg::namco_54xx_snd_i_t pp_namco_54xx_snd_0_i;
 
-poleposition polepos
+polepos_board polepos
 (
-    .clock_18(clk),
+    .clk(clk),
     .reset(reset),
     .wdog_en(wdog_en),
     .sub_illegal(sub_illegal),
@@ -615,8 +615,6 @@ poleposition polepos
     .video_r(video_r),
     .video_g(video_g),
     .video_b(video_b),
-    .video_csync(),
-    .video_blankn(),
     .video_hs(video_hs),
     .video_vs(video_vs),
     .video_en(video_en),

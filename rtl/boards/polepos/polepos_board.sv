@@ -1,16 +1,14 @@
-//---------------------------------------------------------------------------------
-// Pole Position (adapted from Xevious) by Dar (darfpga@aol.fr)
-// http://darfpga.blogspot.fr
-//---------------------------------------------------------------------------------
-// Pole Position / Pole Position II: CPU board, Namco 06xx + 51xx..54xx, sound, video.
-//---------------------------------------------------------------------------------
-// Educational use only. Do not redistribute synthetized file with roms.
-//---------------------------------------------------------------------------------
+//  Based on MAME polepos.cpp (Ernesto Corvi, Juergen Buchmueller, Alex Pasadyn, Aaron Giles, Nicola Salmoria, BSD-3-Clause)
+//  Copyright (C) 2026 Rodimus
+//
+//  Pole Position / Pole Position II board: main Z80 + two Z8002, Namco 06xx bus to the 51xx / 52xx / 53xx / 54xx MCUs,
+//  WSG + engine + 52xx voice + 54xx noise sound, video (pp_video_timing raster, pp_video_composite layers), and the
+//  bootleg I/O / speech boards (Top Racer, Pole Position II bootleg) picked by MRA mod bits. clk = 49.152 MHz.
 `default_nettype none
 
-module poleposition
+module polepos_board
 (
-    input  wire        clock_18,
+    input  wire        clk,
     input  wire        reset,
 
     input  wire        wdog_en,         // watchdog enable (OSD); 0 = disabled
@@ -60,8 +58,6 @@ module poleposition
     output reg   [3:0] video_r,
     output reg   [3:0] video_g,
     output reg   [3:0] video_b,
-    output wire        video_csync,
-    output wire        video_blankn,
     output wire        video_hs,
     output wire        video_vs,
     output wire        video_en,
@@ -131,38 +127,37 @@ module poleposition
     input  ram_pool_pkg::pram_o_t [14:0] pr_o
 );
 
-    reg  [3:0] cen_cnt = 4'd0;
-    always @(posedge clock_18)
-        if (reset) cen_cnt <= 4'd0;
-        else       cen_cnt <= cen_cnt + 4'd1;
-    wire cen = (cen_cnt == 4'd0);
-
-    reg  [2:0] slot = 3'd0;
-    reg        ena_vidgen = 1'b0;
-    always @(posedge clock_18) begin
-        slot       <= slot + 3'd1;
-        ena_vidgen <= (slot == 3'b111);
+    // Clock enables: pix_ce = clk / 8 (6.144 MHz pixel, free running), cpu_ce = clk / 16 (3.072 MHz, restarts at reset),
+    // mcu_ce = cpu_ce / 12 (256 kHz MB88xx instruction rate; held while paused)
+    reg  [2:0] pix_div = 3'd0;
+    reg        pix_ce  = 1'b0;
+    always @(posedge clk) begin
+        pix_div <= pix_div + 3'd1;
+        pix_ce  <= (pix_div == 3'd7);
     end
 
-    reg  [3:0] mcu_div_cnt = 4'd0;
-    localparam [3:0] MCU_CEN_DIV = 4'd12;
-    always @(posedge clock_18)
-        if (reset)    mcu_div_cnt <= 4'd0;
-        else if (cen) mcu_div_cnt <= (mcu_div_cnt == MCU_CEN_DIV - 4'd1) ? 4'd0 : mcu_div_cnt + 4'd1;
-    wire mcu_ena = cen & (mcu_div_cnt == MCU_CEN_DIV - 4'd1) & ~pause;
+    reg  [3:0] cpu_div = 4'd0;
+    always @(posedge clk)
+        if (reset) cpu_div <= 4'd0;
+        else       cpu_div <= cpu_div + 4'd1;
+    wire cpu_ce = (cpu_div == 4'd0);
+
+    reg  [3:0] mcu_div = 4'd0;
+    always @(posedge clk)
+        if (reset)       mcu_div <= 4'd0;
+        else if (cpu_ce) mcu_div <= (mcu_div == 4'd11) ? 4'd0 : mcu_div + 4'd1;
+    wire mcu_ce = cpu_ce & (mcu_div == 4'd11) & ~pause;
 
     wire [8:0] hcnt, vcnt;
     wire       vblank;
     wire [3:0] bru_r, bru_g, bru_b;
     assign blank_v  = vblank;
-    assign video_en = ena_vidgen;
+    assign video_en = pix_ce;
 
-    gen_video u_gen_video
+    pp_video_timing u_timing
     (
-        .clk(clock_18), .enable(ena_vidgen), .hcnt(hcnt), .vcnt(vcnt),
-        .hsync(video_hs), .vsync(video_vs), .csync(video_csync),
-        .blank_h(blank_h), .blank_v(vblank), .blankn(video_blankn),
-        .h_offset(h_offset), .v_offset(v_offset)
+        .clk(clk), .ce(pix_ce), .h_offset(h_offset), .v_offset(v_offset),
+        .hpos(hcnt), .vpos(vcnt), .hsync(video_hs), .vsync(video_vs), .hblank(blank_h), .vblank(vblank)
     );
 
     wire [10:0] alpha_scan_addr, view_scan_addr, sprite_scan_addr;
@@ -173,7 +168,7 @@ module poleposition
 
     pp_video_composite u_video_composite
     (
-        .clk(clock_18), .ce(ena_vidgen), .hpos(hcnt), .vpos(vcnt), .flip(flip),
+        .clk(clk), .ce(pix_ce), .hpos(hcnt), .vpos(vcnt), .flip(flip),
         .chacl(chacl), .diag_swatch(diag_swatch),
         .alpha_scan_addr(alpha_scan_addr), .alpha_scan_dout(alpha_scan_dout),
         .alpha_gfx_addr(gfx_addr), .alpha_gfx_data(gfx_data),
@@ -193,17 +188,17 @@ module poleposition
     );
 
     // flipped: 1 pixel late into the mirror. The picture is board columns 0-254 (255 is past the edge), shown one
-    // column right by the top (VID_H_DELAY); this mirrors those 255 columns in place
+    // column right by the top level (rgb_d1); this mirrors those 255 columns in place
     reg  [11:0] bru_d1;
-    always @(posedge clock_18) if (ena_vidgen) bru_d1 <= {bru_r, bru_g, bru_b};
+    always @(posedge clk) if (pix_ce) bru_d1 <= {bru_r, bru_g, bru_b};
     wire [11:0] flip_rgb;
     video_crtflip u_crtflip
     (
-        .clk_sys(clock_18), .ce_pix(ena_vidgen), .en(flip), .hblank(blank_h),
+        .clk_sys(clk), .ce_pix(pix_ce), .en(flip), .hblank(blank_h),
         .rgb_in(flip ? bru_d1 : {bru_r, bru_g, bru_b}), .rgb_out(flip_rgb)
     );
 
-    always @(posedge clock_18) begin
+    always @(posedge clk) begin
         video_r <= flip_rgb[11:8];
         video_g <= flip_rgb[7:4];
         video_b <= flip_rgb[3:0];
@@ -231,7 +226,7 @@ module poleposition
 
     PolePosition_CPU u_pp_cpu
     (
-        .clk(clock_18), .cen(cen), .reset(cpu_reset), .pause(pause), .vpos(vcnt),
+        .clk(clk), .cen(cpu_ce), .reset(cpu_reset), .pause(pause), .vpos(vcnt),
         .sub1_reset_n(), .sub2_reset_n(), .namco_reset(namco_reset), .sound_en(sound_en),
         .gasel(gasel), .sb0(sb0), .chacl(chacl), .sub_nvi_trig(),
         .vram_addr(), .vram_dout(), .vram_wr(), .vram_rd(), .vram_din(8'd0),
@@ -260,7 +255,7 @@ module poleposition
 
     pp_watchdog u_watchdog
     (
-        .clk(clock_18), .reset(reset), .wdog_en(wdog_en), .vpos(vcnt),
+        .clk(clk), .reset(reset), .wdog_en(wdog_en), .vpos(vcnt),
         .kick(watchdog_wr), .pause(pause), .wdog_reset(wdog_reset)
     );
 
@@ -283,12 +278,12 @@ module poleposition
 
     pp_engine_snd u_engine
     (
-        .clk(clock_18), .reset(reset), .pause(pause), .clson(sound_en),
+        .clk(clk), .reset(reset), .pause(pause), .clson(sound_en),
         .lsb_wr(engine_lsb_wr), .msb_wr(engine_msb_wr), .din(engine_dout),
         .rom_addr(engine_addr), .rom_data(engine_data), .audio(engine_audio)
     );
 
-    pp_voice52_snd u_voice52 (.clk(clock_18), .reset(reset), .pause(pause), .p_data(n52_p), .audio(voice_audio));
+    pp_voice52_snd u_voice52 (.clk(clk), .reset(reset), .pause(pause), .p_data(n52_p), .audio(voice_audio));
 
     assign namco_54xx_snd_0_i.reset     = reset;
     assign namco_54xx_snd_0_i.o0_data   = n54_o0;
@@ -300,7 +295,7 @@ module poleposition
 
     pp_bootleg_snd u_bootleg_snd
     (
-        .clk(clock_18), .cen(cen), .reset(cpu_reset | ~bootleg_snd), .pause(pause),
+        .clk(clk), .cen(cpu_ce), .reset(cpu_reset | ~bootleg_snd), .pause(pause),
         .latch_wr(bl_latch_wr & bootleg_snd), .latch_din(bl_latch),
         .rom_addr(bs_rom_addr), .rom_data(sample52_data), .audio(bs_audio),
         .z80r_1_i(z80r_1_i), .z80r_1_o(z80r_1_o), .bs_pr_i(pr_i[10]), .bs_pr_o(pr_o[10]),
@@ -358,7 +353,7 @@ module poleposition
     assign n06_chip_dout = namco_06xx_0_o.chip_dout;
     assign n06_chip_wr   = namco_06xx_0_o.chip_wr;
 
-    assign namco_51xx_0_i.ena = mcu_ena;
+    assign namco_51xx_0_i.ena = mcu_ce;
     assign namco_51xx_0_i.reset_n = mcu_reset_n;
     assign namco_51xx_0_i.chip_sel = n06_chipsel[0];
     assign namco_51xx_0_i.rw_in = n06_rw0;
@@ -374,12 +369,12 @@ module poleposition
     reg               steer_delta;
     wire signed [8:0] steer_diff2 = ($signed({1'b0, steer_in}) - $signed({1'b0, steer_last})) <<< 1;
     wire signed [8:0] steer_pre   = steer_accum + steer_diff2;
-    always @(posedge clock_18) begin
+    always @(posedge clk) begin
         if (!mcu_reset_n) begin
             steer_last  <= 8'h00;
             steer_accum <= 9'sd0;
             steer_delta <= 1'b0;
-        end else if (mcu_ena) begin
+        end else if (mcu_ce) begin
             steer_last <= steer_in;
             if (steer_pre < 0) begin
                 steer_delta <= 1'b0;
@@ -393,18 +388,18 @@ module poleposition
         end
     end
 
-    assign namco_53xx_0_i = '{ena: mcu_ena, reset_n: mcu_reset_n, chip_sel: n06_chipsel_g[1], k_in: 4'h0,
+    assign namco_53xx_0_i = '{ena: mcu_ce, reset_n: mcu_reset_n, chip_sel: n06_chipsel_g[1], k_in: 4'h0,
                               in_a: {3'b000, steer_delta, 3'b000, steer_accum[0]}, in_b: dip_switch_a};
     assign chip1_din = namco_53xx_0_o.data_out;
 
-    assign namco_54xx_0_i = '{ena: mcu_ena, reset_n: mcu_reset_n, chip_sel: n06_chipsel_g[3], wr_en: n06_chip_wr_g[3],
+    assign namco_54xx_0_i = '{ena: mcu_ce, reset_n: mcu_reset_n, chip_sel: n06_chipsel_g[3], wr_en: n06_chip_wr_g[3],
                               wr_data: n06_chip_dout};
     assign n54_o0 = namco_54xx_0_o.discrete_o0;
     assign n54_o1 = namco_54xx_0_o.discrete_o1;
     assign n54_r1 = namco_54xx_0_o.discrete_r1;
 
     wire [15:0] n52_addr16 = namco_52xx_0_o.sample_addr;
-    assign namco_52xx_0_i = '{ena: mcu_ena, reset_n: mcu_reset_n, chip_sel: n06_chipsel_g[2], wr_en: n06_chip_wr_g[2],
+    assign namco_52xx_0_i = '{ena: mcu_ce, reset_n: mcu_reset_n, chip_sel: n06_chipsel_g[2], wr_en: n06_chip_wr_g[2],
                               wr_data: n06_chip_dout, si: 1'b1, tc_n: 1'b1,
                               sample_data: n52_addr16[15] ? 8'hFF : sample52_data};
     assign n52_p           = namco_52xx_0_o.p_out;
