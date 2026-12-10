@@ -53,12 +53,16 @@ module polepos_dispatcher
     input  wire        hs_write
 );
 
-// MRA mod byte (ioctl index 7): [0] PP2 IC25 custom, [1] bootleg I/O board, [2] bootleg speech board
+// Game-ID block (ioctl index 1, tools/gen_mra.py) byte 0 = variant = board-select bits: [0] PP2 IC25 custom,
+// [1] bootleg I/O board, [2] bootleg speech board
 reg [7:0] pp_mod = 8'd0;
 always @(posedge clk)
-    if (ioctl_wr && (ioctl_index == 8'd7) && (ioctl_addr == 25'd0)) pp_mod <= ioctl_dout;
+    if (ioctl_wr && (ioctl_index == 8'd1) && (ioctl_addr == 25'd0)) pp_mod <= ioctl_dout;
 
-wire [16:0] dn_addr = ioctl_addr[16:0];
+// Index 0 = every ROM region in its own window (tools/gen_mra.py REGIONS); rom_win(base, size) = a write inside it
+function automatic logic rom_win(input [24:0] a, input [24:0] base, input [24:0] size);
+    rom_win = (a >= base) && (a < base + size);
+endfunction
 
 /////////////////////////////  Shared CPU / sound chip pool  /////////////////////////////
 
@@ -116,8 +120,8 @@ namco_06xx namco_06xx_0
     .chip3_din(namco_06xx_0_i.chip3_din), .chip_dout(namco_06xx_0_o.chip_dout), .chip_wr(namco_06xx_0_o.chip_wr)
 );
 
-// MCU mask ROMs: ioctl index 6, 51xx 0x000, 53xx 0x400, 54xx 0x800, 52xx 0xC00
-wire        mcu_rom_wr   = ioctl_wr & (ioctl_index == 8'd6) & (ioctl_addr < 25'h1000);
+// MCU mask ROMs: index 0 0x40000, 51xx +0x000, 53xx +0x400, 54xx +0x800, 52xx +0xC00
+wire        mcu_rom_wr   = ioctl_wr0 & rom_win(ioctl_addr, 25'h40000, 25'h1000);
 wire [11:0] mcu_rom_addr = ioctl_addr[11:0];
 
 // mb88_0: 51XX MCU | mb88_1: 53XX MCU | mb88_2: 54XX MCU | mb88_3: 52XX MCU (polepos)
@@ -243,11 +247,11 @@ namco_54xx_snd #(.BOARD(1)) namco_54xx_snd_0
     .bosco(namco_54xx_snd_0_i.bosco), .ext_volts(namco_54xx_snd_0_i.ext_volts), .audio(namco_54xx_snd_0_o.audio)
 );
 
-// namco_wsg8_0: 8-voice WSG (polepos). Waveform PROM: ioctl index 2, 0x1040-0x113F (unaligned: subtract, 8-bit wrap is correct)
+// namco_wsg8_0: 8-voice WSG (polepos). Waveform PROM: index 0 0x33040-0x3313F (unaligned: subtract, 8-bit wrap is correct)
 chip_pool_pkg::namco_wsg8_i_t namco_wsg8_0_i;
 chip_pool_pkg::namco_wsg8_o_t namco_wsg8_0_o;
 wire [15:0] namco_wsg8_0_audio;
-wire        wsg_prom_wr   = ioctl_wr & (ioctl_index == 8'd2) & (ioctl_addr >= 25'h1040) & (ioctl_addr < 25'h1140);
+wire        wsg_prom_wr   = ioctl_wr0 & rom_win(ioctl_addr, 25'h33040, 25'h100);
 wire  [7:0] wsg_prom_addr = ioctl_addr[7:0] - 8'h40;
 
 namco_wsg8 namco_wsg8_0
@@ -285,17 +289,18 @@ assign tms5220rsws_0_o.audio = tms5220rsws_0_audio;
 /////////////////////////////  Shared ROM blocks  /////////////////////////////
 // One block per region: every region is read in the same clock by its own consumer.
 
-// rom0: main Z80 program, index 0 0x0000-0x2FFF
+// rom0: main Z80 program, index 0 0x00000-0x02FFF
 wire [13:0] prog_rom_a;
 wire  [7:0] prog_rom_d;
 
 dpram_dc #(.widthad_a(14)) rom0
 (
     .clock_a(clk), .address_a(prog_rom_a), .q_a(prog_rom_d),
-    .clock_b(clk), .address_b(dn_addr[13:0]), .data_b(ioctl_dout), .wren_b(ioctl_wr0 & (dn_addr[16:12] < 5'b00011))
+    .clock_b(clk), .address_b(ioctl_addr[13:0]), .data_b(ioctl_dout), .wren_b(ioctl_wr0 & rom_win(ioctl_addr, 25'h0, 25'h3000))
 );
 
-// rom1 / rom2: game CPU 1 / 2 programs, index 0 0x3000 / 0xB000 (0x8000 each), big-endian words, hi / lo byte-split
+// rom1 / rom2: game CPU 1 / 2 programs, big-endian words in byte planes: index 0 0x04000 / 0x08000 = CPU 1 high /
+// low bytes, 0x0C000 / 0x10000 = CPU 2 high / low (0x4000 each)
 wire [13:0] sub1_rom_a, sub2_rom_a;
 wire [15:0] sub1_rom_d, sub2_rom_d;
 reg  [7:0] rom1_hi [0:16383];
@@ -303,28 +308,21 @@ reg  [7:0] rom1_lo [0:16383];
 reg  [7:0] rom2_hi [0:16383];
 reg  [7:0] rom2_lo [0:16383];
 
-localparam [24:0] SUB1_BASE = 25'h3000,  SUB1_LAST = 25'h0AFFF;
-localparam [24:0] SUB2_BASE = 25'h0B000, SUB2_LAST = 25'h12FFF;
-
-wire        sub1_ld_hit = ioctl_wr0 & ({8'd0, dn_addr} >= SUB1_BASE) & ({8'd0, dn_addr} <= SUB1_LAST);
-wire        sub2_ld_hit = ioctl_wr0 & ({8'd0, dn_addr} >= SUB2_BASE) & ({8'd0, dn_addr} <= SUB2_LAST);
-wire [24:0] sub1_ld_rel = {8'd0, dn_addr} - SUB1_BASE;
-wire [24:0] sub2_ld_rel = {8'd0, dn_addr} - SUB2_BASE;
-wire [13:0] sub1_ld_idx = sub1_ld_rel[14:1];
-wire [13:0] sub2_ld_idx = sub2_ld_rel[14:1];
-wire        sub1_ld_hi  = ~sub1_ld_rel[0];
-wire        sub2_ld_hi  = ~sub2_ld_rel[0];
+wire        rom1_hi_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h04000, 25'h4000);
+wire        rom1_lo_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h08000, 25'h4000);
+wire        rom2_hi_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h0C000, 25'h4000);
+wire        rom2_lo_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h10000, 25'h4000);
 
 reg [7:0] rom1_hi_q, rom1_lo_q, rom2_hi_q, rom2_lo_q;
 always @(posedge clk) begin
-    if (sub1_ld_hit &  sub1_ld_hi) rom1_hi[sub1_ld_idx] <= ioctl_dout;
-    if (sub1_ld_hit & ~sub1_ld_hi) rom1_lo[sub1_ld_idx] <= ioctl_dout;
+    if (rom1_hi_wr) rom1_hi[ioctl_addr[13:0]] <= ioctl_dout;
+    if (rom1_lo_wr) rom1_lo[ioctl_addr[13:0]] <= ioctl_dout;
     rom1_hi_q <= rom1_hi[sub1_rom_a];
     rom1_lo_q <= rom1_lo[sub1_rom_a];
 end
 always @(posedge clk) begin
-    if (sub2_ld_hit &  sub2_ld_hi) rom2_hi[sub2_ld_idx] <= ioctl_dout;
-    if (sub2_ld_hit & ~sub2_ld_hi) rom2_lo[sub2_ld_idx] <= ioctl_dout;
+    if (rom2_hi_wr) rom2_hi[ioctl_addr[13:0]] <= ioctl_dout;
+    if (rom2_lo_wr) rom2_lo[ioctl_addr[13:0]] <= ioctl_dout;
     rom2_hi_q <= rom2_hi[sub2_rom_a];
     rom2_lo_q <= rom2_lo[sub2_rom_a];
 end
@@ -341,81 +339,81 @@ initial begin
 end
 `endif
 
-// index 1 (padded to the region sizes): chars 0x00000 | tiles 0x02000 | sprites 0x04000 | road 0x18000 |
-// scalelut 0x1D000
-// rom3: alpha chars
+// rom3: alpha chars, index 0 0x14000 (8 KB; 4 KB sets mirrored by the MRA)
 wire [12:0] chars_gfx_addr;
 reg  [7:0]  chars_gfx_data;
 reg  [7:0]  chars_rom [0:8191];
-wire        chars_wr = ioctl_wr & (ioctl_index == 8'd1) & (ioctl_addr < 25'h2000);
+wire        chars_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h14000, 25'h2000);
 always @(posedge clk) begin
     if (chars_wr) chars_rom[ioctl_addr[12:0]] <= ioctl_dout;
     chars_gfx_data <= chars_rom[chars_gfx_addr];
 end
 
-// rom4: view tiles
+// rom4: view tiles, index 0 0x16000 (8 KB; 4 KB sets mirrored)
 wire [12:0] tiles_gfx_addr;
 reg  [7:0]  tiles_gfx_data;
 reg  [7:0]  tiles_rom [0:8191];
-wire        tiles_wr = ioctl_wr & (ioctl_index == 8'd1) & (ioctl_addr >= 25'h2000) & (ioctl_addr < 25'h4000);
+wire        tiles_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h16000, 25'h2000);
 always @(posedge clk) begin
     if (tiles_wr) tiles_rom[ioctl_addr[12:0]] <= ioctl_dout;
     tiles_gfx_data <= tiles_rom[tiles_gfx_addr];
 end
 
-// rom5: road
+// rom5: road, index 0 0x2C000
 wire [14:0] road_rom_addr;
 reg  [7:0]  road_rom_data;
 reg  [7:0]  road_rom [0:20479];
-wire        road_wr = ioctl_wr & (ioctl_index == 8'd1) & (ioctl_addr >= 25'h18000) & (ioctl_addr < 25'h1D000);
+wire        road_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h2C000, 25'h5000);
+wire [24:0] road_off = ioctl_addr - 25'h2C000;
 always @(posedge clk) begin
-    if (road_wr) road_rom[ioctl_addr - 25'h18000] <= ioctl_dout;
+    if (road_wr) road_rom[road_off[14:0]] <= ioctl_dout;
     road_rom_data <= road_rom[road_rom_addr];
 end
 
-// rom6: sprite scale table
+// rom6: sprite scale table, index 0 0x31000
 wire [11:0] scalelut_addr;
 reg  [7:0]  scalelut_data;
 reg  [7:0]  scalelut_rom [0:4095];
-wire        scalelut_wr = ioctl_wr & (ioctl_index == 8'd1) & (ioctl_addr >= 25'h1D000) & (ioctl_addr < 25'h1E000);
+wire        scalelut_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h31000, 25'h1000);
 always @(posedge clk) begin
     if (scalelut_wr) scalelut_rom[ioctl_addr[11:0]] <= ioctl_dout;
     scalelut_data <= scalelut_rom[scalelut_addr];
 end
 
-// rom7: sprites + big sprites
+// rom7: sprites + big sprites, index 0 0x18000 (small 0x4000, then big 0x10000)
 wire [16:0] sprgfx_addr;
 reg  [7:0]  sprgfx_data;
 reg  [7:0]  sprite_rom [0:81919];
-wire        sprite_wr = ioctl_wr & (ioctl_index == 8'd1) & (ioctl_addr >= 25'h4000) & (ioctl_addr < 25'h18000);
+wire        sprite_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h18000, 25'h14000);
+wire [24:0] sprite_off = ioctl_addr - 25'h18000;
 always @(posedge clk) begin
-    if (sprite_wr) sprite_rom[ioctl_addr - 25'h4000] <= ioctl_dout;
+    if (sprite_wr) sprite_rom[sprite_off[16:0]] <= ioctl_dout;
     sprgfx_data <= sprite_rom[sprgfx_addr];
 end
 
-// rom8: 52XX voice samples (bootleg speech board: its Z80 program), index 5 0x4000-0xBFFF
+// rom8: 52XX voice samples (bootleg speech board: its Z80 program), index 0 0x38000-0x3FFFF
 wire [14:0] sample52_addr;
 reg  [7:0]  sample52_data;
 reg  [7:0]  sample52_rom [0:32767];
-wire        sample52_wr = ioctl_wr & (ioctl_index == 8'd5) & (ioctl_addr >= 25'h4000) & (ioctl_addr < 25'hC000);
+wire        sample52_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h38000, 25'h8000);
 always @(posedge clk) begin
-    if (sample52_wr) sample52_rom[ioctl_addr - 25'h4000] <= ioctl_dout;
+    if (sample52_wr) sample52_rom[ioctl_addr[14:0]] <= ioctl_dout;
     sample52_data <= sample52_rom[sample52_addr];
 end
 
-// rom9: engine waveforms, index 5 0x0000-0x3FFF (8 slots x 0x800)
+// rom9: engine waveforms, index 0 0x34000-0x37FFF (8 slots x 0x800)
 wire [13:0] engine_addr;
 reg  [7:0]  engine_data;
 reg  [7:0]  engine_rom [0:16383];
-wire        engine_wr = ioctl_wr & (ioctl_index == 8'd5) & (ioctl_addr < 25'h4000);
+wire        engine_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h34000, 25'h4000);
 always @(posedge clk) begin
     if (engine_wr) engine_rom[ioctl_addr[13:0]] <= ioctl_dout;
     engine_data <= engine_rom[engine_addr];
 end
 
-// colour PROMs, index 2: R / G / B 0x000 / 0x100 / 0x200, alpha lookup 0x300, view lookup 0x400, road table
+// colour PROMs, index 0 0x32000 +: R / G / B 0x000 / 0x100 / 0x200, alpha lookup 0x300, view lookup 0x400, road table
 // 0x500-0x7FF, road lookup 0x800-0xBFF, sprite lookup 0xC00-0xFFF (all 4-bit). Every read is one clock.
-wire        prom_wr = ioctl_wr & (ioctl_index == 8'd2) & (ioctl_addr < 25'h1000);
+wire        prom_wr = ioctl_wr0 & rom_win(ioctl_addr, 25'h32000, 25'h1000);
 
 // rom11: R / G / B colour PROMs, read as {R, G, B} by the four palette pipelines in the same clock
 // (0 alpha, 1 view, 2 road, 3 sprite): one copy per reader, all written by the same load
@@ -486,7 +484,7 @@ generate
     end
 endgenerate
 
-// rom10: road vertical position table, three 256 x 4 PROMs (index 2, 0x500 / 0x600 / 0x700 = bits 3-0 / 7-4 / 11-8)
+// rom10: road vertical position table, three 256 x 4 PROMs (PROM window 0x500 / 0x600 / 0x700 = bits 3-0 / 7-4 / 11-8)
 wire  [7:0] vposmod_addr;
 reg  [11:0] vposmod_data;
 reg   [3:0] vposmod_lo  [0:255];
