@@ -1,4 +1,5 @@
 //  Based on MAME polepos.cpp (Ernesto Corvi, Juergen Buchmueller, Alex Pasadyn, Aaron Giles, Nicola Salmoria, BSD-3-Clause)
+//  Copyright (C) 2026 Rodimus
 `default_nettype none
 
 module PolePosition_CPU

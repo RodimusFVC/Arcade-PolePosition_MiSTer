@@ -1,4 +1,5 @@
 //  Based on MAME polepos_a.cpp (Derrick Renaud, BSD-3-Clause)
+//  Copyright (C) 2026 Rodimus
 `default_nettype none
 
 module pp_voice52_snd

@@ -62,7 +62,7 @@ localparam CONF_STR = {
 	"P2OB,Dim video after 10s,On,Off;",
 	"P3,Controls;",
 	"P3OHI,Steering,D-pad,Analog stick/wheel,Paddle;",
-	"P3OEG,Steering sensitivity,1.0x,0.75x,0.5x,0.25x,0.125x,1.25x,1.5x,2.0x;",
+	"P3O[37:34],Steering sensitivity,1.0x,0.75x,0.5x,0.25x,0.125x,1.25x,1.5x,2.0x,2.5x,3.0x,3.5x,4.0x,5.0x,6.0x,7.0x,8.0x;",
 	"P3OD,Steering direction,Normal,Reversed;",
 	"P3O9,Pedals,Digital buttons,Analog;",
 	"P3O[33:32],Pedal axis,Left stick Y,Right stick Y,Wheel;",
@@ -288,13 +288,15 @@ wire [2:0] steer_mouse_btn;
 ctl_mouse u_mouse(.clk(clk_sys), .ps2_mouse(ps2_mouse), .ev(steer_mouse_ev), .dx(steer_mouse_dx), .dy(steer_mouse_dy),
                   .btn(steer_mouse_btn));
 wire [7:0] steer_pos;
-ctl_steer #(.RATE(1'b1)) u_steer
+// SENS4: 16-step sensitivity (0.125x-8x, bit 37 = fast table); the D-pad follows it too
+ctl_steer #(.RATE(1'b1), .SENS4(1'b1)) u_steer
 (
 	.clk         (clk_sys),
 	.reset       (reset),
 	.pause       (pause_cpu),
 	.mode        (status[18:17]),
-	.sensitivity (status[16:14]),
+	.sensitivity (status[36:34]),
+	.sens_fast   (status[37]),
 	.reverse     (status[13]),
 	.left        (m_left1),
 	.right       (m_right1),

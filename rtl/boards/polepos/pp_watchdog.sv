@@ -1,4 +1,5 @@
 //  Based on MAME polepos.cpp, watchdog.cpp (Ernesto Corvi, Juergen Buchmueller, Alex Pasadyn, Aaron Giles, Nicola Salmoria; Aaron Giles, BSD-3-Clause)
+//  Copyright (C) 2026 Rodimus
 `default_nettype none
 
 module pp_watchdog #(
