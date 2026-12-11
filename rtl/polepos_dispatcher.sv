@@ -184,7 +184,7 @@ namco_52xx namco_52xx_0
     .mb88_i(mb88_3_i), .mb88_o(mb88_3_o)
 );
 
-mb88 mb88_0
+mb88sv mb88_0
 (
     .clock(clk), .ena(mb88_0_i.ena), .reset_n(mb88_0_i.reset_n), .ram_clr(1'b0),
     .r0_port_in(mb88_0_i.r_in[3:0]), .r1_port_in(mb88_0_i.r_in[7:4]), .r2_port_in(mb88_0_i.r_in[11:8]),
@@ -197,7 +197,7 @@ mb88 mb88_0
     .rom_addr(mb88_0_o.rom_a), .rom_data(mb88_0_i.rom_d)
 );
 
-mb88 mb88_1
+mb88sv mb88_1
 (
     .clock(clk), .ena(mb88_1_i.ena), .reset_n(mb88_1_i.reset_n), .ram_clr(1'b0),
     .r0_port_in(mb88_1_i.r_in[3:0]), .r1_port_in(mb88_1_i.r_in[7:4]), .r2_port_in(mb88_1_i.r_in[11:8]),
@@ -210,7 +210,7 @@ mb88 mb88_1
     .rom_addr(mb88_1_o.rom_a), .rom_data(mb88_1_i.rom_d)
 );
 
-mb88 #(.IRQ_ENTRY_STALL(3)) mb88_2
+mb88sv #(.IRQ_ENTRY_STALL(3)) mb88_2
 (
     .clock(clk), .ena(mb88_2_i.ena), .reset_n(mb88_2_i.reset_n), .ram_clr(1'b0),
     .r0_port_in(mb88_2_i.r_in[3:0]), .r1_port_in(mb88_2_i.r_in[7:4]), .r2_port_in(mb88_2_i.r_in[11:8]),
@@ -223,7 +223,7 @@ mb88 #(.IRQ_ENTRY_STALL(3)) mb88_2
     .rom_addr(mb88_2_o.rom_a), .rom_data(mb88_2_i.rom_d)
 );
 
-mb88 mb88_3
+mb88sv mb88_3
 (
     .clock(clk), .ena(mb88_3_i.ena), .reset_n(mb88_3_i.reset_n), .ram_clr(1'b0),
     .r0_port_in(mb88_3_i.r_in[3:0]), .r1_port_in(mb88_3_i.r_in[7:4]), .r2_port_in(mb88_3_i.r_in[11:8]),

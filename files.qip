@@ -9,8 +9,8 @@ set_global_assignment -name SYSTEMVERILOG_FILE rtl/mister_custom/controllers.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/t80sv/t80sv_all.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/z8002/z8002.sv
 set_global_assignment -name SEARCH_PATH rtl/rodimus/z8002
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/mb88/mb88_core.sv
-set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/mb88/mb88.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/mb88sv/mb88sv_core.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/mb88sv/mb88sv.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/namco_06xx/namco_06xx.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/namco_51xx/namco_51xx.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/rodimus/namco_52xx/namco_52xx.sv

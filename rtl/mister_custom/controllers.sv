@@ -645,6 +645,8 @@ endmodule
 //   rev[n]  : negates the mouse / spinner / tick delta of axis n
 // Output = counter >> (base_sh + 1 if speed = 2 Slow, - 1 if speed = 1 Fast), low OUT_W bits.
 // dir[n] = sign of the last change of output n (Atari trackball DIR flip-flop).
+// v6 (osd_sens / sens_fast unconnected = v5): OSD speed scales the mouse + spinner + tick motion (not quadrature):
+//   {sens_fast, osd_sens} = 1.0 .75 .5 .25 .125 1.25 1.5 2.0 / 2.5 3 3.5 4 5 6 7 8 x (0 = 1.0x, exact).
 // Pause: counters hold; motion from every source (mouse, spinner, quadrature, tick) arriving while paused is
 // discarded; dir holds. Same in v1.
 //----------------------------------------------------------------------------
@@ -666,6 +668,8 @@ module ctl_trackball #(
     input        [1:0] unit_sh,
     input        [3:0] base_sh,
     input        [1:0] speed,         // 0 Normal, 1 Fast, 2 Slow (3 = Normal)
+    input  tri0  [2:0] osd_sens,      // v6: 16-step speed (see header), 0 = 1.0x
+    input  tri0        sens_fast,
 
     input              mouse_ev,
     input        [9:0] mouse_dx,
@@ -715,8 +719,28 @@ wire signed [23:0] sp = spin_ev ? ({{16{spinner[7]}}, spinner[7:0]} <<< SPIN_SH)
 wire signed [23:0] unit = 24'sd1 <<< unit_sh;
 wire signed [23:0] qx = quad_ce[0] ? (quad_dir[0] ? -unit : unit) : 24'sd0;
 wire signed [23:0] qy = quad_ce[1] ? (quad_dir[1] ? -unit : unit) : 24'sd0;
-wire signed [23:0] ax = mx + sp + tx;
-wire signed [23:0] ay = my + ty;
+function automatic signed [23:0] osd_scale(input signed [23:0] v, input [2:0] s, input f);
+    case ({f, s})
+        4'd0:    osd_scale = v;
+        4'd1:    osd_scale = (v >>> 1) + (v >>> 2);
+        4'd2:    osd_scale = v >>> 1;
+        4'd3:    osd_scale = v >>> 2;
+        4'd4:    osd_scale = v >>> 3;
+        4'd5:    osd_scale = v + (v >>> 2);
+        4'd6:    osd_scale = v + (v >>> 1);
+        4'd7:    osd_scale = v <<< 1;
+        4'd8:    osd_scale = (v <<< 1) + (v >>> 1);
+        4'd9:    osd_scale = (v <<< 1) + v;
+        4'd10:   osd_scale = (v <<< 2) - (v >>> 1);
+        4'd11:   osd_scale = v <<< 2;
+        4'd12:   osd_scale = (v <<< 2) + v;
+        4'd13:   osd_scale = (v <<< 2) + (v <<< 1);
+        4'd14:   osd_scale = (v <<< 3) - v;
+        default: osd_scale = v <<< 3;
+    endcase
+endfunction
+wire signed [23:0] ax = osd_scale(mx + sp + tx, osd_sens, sens_fast);
+wire signed [23:0] ay = osd_scale(my + ty, osd_sens, sens_fast);
 /* verilator lint_off UNUSED */
 wire signed [23:0] dx = (rev[0] ? -ax : ax) + qx;    // low CW bits used (wrap arithmetic)
 wire signed [23:0] dy = (rev[1] ? -ay : ay) + qy;
@@ -761,6 +785,8 @@ endmodule
 //   paddle (hps_io paddle_N): absolute, the position follows the knob over the full range
 //   spinner and mouse X: relative, half a count per count at 1.0x; stick X: up to 8 counts per tick,
 //   D-pad 5 per tick (tick = frame). Sensitivity 1.0 .75 .5 .25 .125 1.25 1.5 2.0 x; reverse flips all.
+// v6 (sens_fast unconnected = v5): sens_fast = 1 makes sensitivity select 2.5 3 3.5 4 5 6 7 8 x (the absolute knob is
+//   unaffected; the position stays clamped to PMIN-PMAX, so nothing wraps).
 // Pause: the position holds; spinner / mouse / stick / D-pad motion arriving while paused is discarded. The absolute
 //   knob is level state: PAUSE_MODE 1 compares it with its pre-pause value on resume, so if it was turned while paused
 //   the position jumps to it on the first clock after resume; PAUSE_MODE 0 (v1) forgets moves made while paused (the
@@ -774,6 +800,7 @@ module ctl_paddle #(parameter [7:0] PMIN = 8'h1D, parameter [7:0] PMAX = 8'hCB, 
     input  tri0       pause,
     input             tick,
     input       [2:0] sensitivity,
+    input  tri0       sens_fast,      // v6: sensitivity selects the fast table
     input             reverse,
 
     input       [7:0] paddle,
@@ -807,19 +834,27 @@ wire [9:0] mdx     = axis_v ? mouse_dy : mouse_dx;
 localparam [15:0] SPAN = {8'd0, PMAX - PMIN};
 
 // value * sensitivity in 1/8 counts
-function automatic signed [15:0] scale_q3(input signed [9:0] v, input [2:0] s);
-    reg signed [15:0] e;
+function automatic signed [17:0] scale_q3(input signed [9:0] v, input [2:0] s, input f);
+    reg signed [17:0] e;
     begin
-        e = {{6{v[9]}}, v};
-        case (s)
-            3'd0:    scale_q3 = e <<< 3;
-            3'd1:    scale_q3 = (e <<< 2) + (e <<< 1);
-            3'd2:    scale_q3 = e <<< 2;
-            3'd3:    scale_q3 = e <<< 1;
-            3'd4:    scale_q3 = e;
-            3'd5:    scale_q3 = (e <<< 3) + (e <<< 1);
-            3'd6:    scale_q3 = (e <<< 3) + (e <<< 2);
-            default: scale_q3 = e <<< 4;
+        e = {{8{v[9]}}, v};
+        case ({f, s})
+            4'd0:    scale_q3 = e <<< 3;
+            4'd1:    scale_q3 = (e <<< 2) + (e <<< 1);
+            4'd2:    scale_q3 = e <<< 2;
+            4'd3:    scale_q3 = e <<< 1;
+            4'd4:    scale_q3 = e;
+            4'd5:    scale_q3 = (e <<< 3) + (e <<< 1);
+            4'd6:    scale_q3 = (e <<< 3) + (e <<< 2);
+            4'd7:    scale_q3 = e <<< 4;
+            4'd8:    scale_q3 = (e <<< 4) + (e <<< 2);
+            4'd9:    scale_q3 = (e <<< 4) + (e <<< 3);
+            4'd10:   scale_q3 = (e <<< 5) - (e <<< 2);
+            4'd11:   scale_q3 = e <<< 5;
+            4'd12:   scale_q3 = (e <<< 5) + (e <<< 3);
+            4'd13:   scale_q3 = (e <<< 5) + (e <<< 4);
+            4'd14:   scale_q3 = (e <<< 6) - (e <<< 3);
+            default: scale_q3 = e <<< 6;
         endcase
     end
 endfunction
@@ -834,9 +869,9 @@ wire signed [7:0] sx      = stk;
 wire signed [9:0] sx_e    = {{2{sx[7]}}, sx};
 wire signed [9:0] frame_d = (sx > 8'sd12 || sx < -8'sd12) ? (sx_e >>> 4) : inc ? 10'sd5 : dec ? -10'sd5 : 10'sd0;
 
-wire signed [15:0] d_q3 = (scale_q3(spin_d, sensitivity) >>> 1) + (scale_q3(mouse_d, sensitivity) >>> 1) +
-                          (tick ? scale_q3(frame_d, sensitivity) : 16'sd0);
-wire signed [15:0] nxt  = $signed({5'd0, posq}) + (rev ? -d_q3 : d_q3);
+wire signed [17:0] d_q3 = (scale_q3(spin_d, sensitivity, sens_fast) >>> 1) + (scale_q3(mouse_d, sensitivity, sens_fast) >>> 1) +
+                          (tick ? scale_q3(frame_d, sensitivity, sens_fast) : 18'sd0);
+wire signed [17:0] nxt  = $signed({7'd0, posq}) + (rev ? -d_q3 : d_q3);
 
 // absolute knob: 00-FF -> PMIN-PMAX
 /* verilator lint_off UNUSED */
@@ -850,8 +885,8 @@ always @(posedge clk) begin
     if (reset)                          posq <= MID;
     else if (pause)                     posq <= posq;
     else if (paddle != pad_d)           posq <= abs_q;
-    else if (nxt < $signed({5'd0, LO})) posq <= LO;
-    else if (nxt > $signed({5'd0, HI})) posq <= HI;
+    else if (nxt < $signed({7'd0, LO})) posq <= LO;
+    else if (nxt > $signed({7'd0, HI})) posq <= HI;
     else                                posq <= nxt[10:0];
 end
 
